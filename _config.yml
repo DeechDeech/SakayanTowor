@@ -1,0 +1,30 @@
+theme: jekyll-theme-minimal
+title: 動物タワーバトル - Tower Stacking Game
+description: Interactive animal stacking game using transparent PNG images with physics simulation
+show_downloads: false
+google_analytics: false
+
+# GitHub Pages specific settings
+source: .
+destination: ./_site
+safe: false
+incremental: false
+highlighter: rouge
+markdown: kramdown
+
+# Plugins
+plugins:
+  - jekyll-seo-tag
+
+# Collections
+collections:
+  posts:
+    output: true
+
+# Defaults
+defaults:
+  - scope:
+      path: ""
+      type: "pages"
+    values:
+      layout: "default"

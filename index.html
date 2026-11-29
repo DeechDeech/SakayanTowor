@@ -3,7 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Interactive animal tower stacking game with physics simulation">
+    <meta name="theme-color" content="#667eea">
     <title>動物タワーバトル - Tower Stacking Game</title>
+    <link rel="icon" type="image/x-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect fill='%23667eea' width='100' height='100'/><text x='50' y='70' font-size='80' text-anchor='middle' fill='white' font-family='Arial'>🎮</text></svg>">
     <style>
         * {
             margin: 0;
@@ -11,30 +14,41 @@
             box-sizing: border-box;
         }
 
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+
         body {
-            font-family: 'Arial', sans-serif;
+            font-family: 'Segoe UI', 'Arial', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             display: flex;
             justify-content: center;
             align-items: center;
             min-height: 100vh;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
         }
 
         .container {
             display: flex;
             gap: 30px;
             align-items: flex-start;
+            height: 95vh;
+            max-height: 100vh;
+            width: 100%;
+            padding: 20px;
         }
 
         .game-area {
             position: relative;
             width: 600px;
             height: 800px;
-            background: linear-gradient(to bottom, #87ceeb, #90ee90);
+            background: linear-gradient(to bottom, #87ceeb 0%, #90ee90 50%, #d4a574 100%);
             border: 4px solid #333;
             border-radius: 10px;
             overflow: hidden;
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+            flex-shrink: 0;
         }
 
         canvas {
@@ -48,8 +62,11 @@
             background: white;
             border-radius: 10px;
             padding: 20px;
-            width: 250px;
+            width: 280px;
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+            max-height: 100%;
+            overflow-y: auto;
+            flex-shrink: 0;
         }
 
         .info-panel h2 {
@@ -57,6 +74,7 @@
             margin-bottom: 20px;
             border-bottom: 2px solid #667eea;
             padding-bottom: 10px;
+            font-size: 20px;
         }
 
         .score-display {
@@ -93,6 +111,7 @@
             color: #333;
             margin-bottom: 10px;
             font-size: 14px;
+            font-weight: bold;
         }
 
         .instructions ul {
@@ -114,6 +133,7 @@
             color: #333;
             margin-bottom: 10px;
             font-size: 14px;
+            font-weight: bold;
         }
 
         .preview-items {
@@ -124,6 +144,7 @@
 
         .preview-item {
             text-align: center;
+            flex: 1;
         }
 
         .preview-item img {
@@ -139,11 +160,12 @@
 
         .buttons {
             display: flex;
-            gap: 10px;
+            gap: 8px;
+            flex-direction: column;
+            margin-bottom: 20px;
         }
 
         button {
-            flex: 1;
             padding: 10px 15px;
             border: none;
             border-radius: 8px;
@@ -151,6 +173,7 @@
             font-weight: bold;
             cursor: pointer;
             transition: all 0.3s ease;
+            width: 100%;
         }
 
         .btn-primary {
@@ -205,10 +228,20 @@
             font-weight: bold;
         }
 
+        .version {
+            font-size: 11px;
+            color: #999;
+            text-align: center;
+            padding-top: 10px;
+            border-top: 1px solid #ddd;
+            margin-top: 20px;
+        }
+
         @media (max-width: 1024px) {
             .container {
                 flex-direction: column;
                 align-items: center;
+                height: auto;
             }
 
             .info-panel {
@@ -220,6 +253,25 @@
                 width: 100%;
                 max-width: 600px;
             }
+        }
+
+        /* Scrollbar styling */
+        .info-panel::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .info-panel::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 10px;
+        }
+
+        .info-panel::-webkit-scrollbar-thumb {
+            background: #667eea;
+            border-radius: 10px;
+        }
+
+        .info-panel::-webkit-scrollbar-thumb:hover {
+            background: #764ba2;
         }
     </style>
 </head>
@@ -280,9 +332,14 @@
                 </div>
             </div>
 
-            <div class="buttons" style="margin-top: 20px;">
+            <div class="buttons">
                 <button class="btn-primary" onclick="resetGame()">🔄 リスタート</button>
                 <button class="btn-secondary" onclick="togglePause()">⏸ 一時停止</button>
+            </div>
+
+            <div class="version">
+                Version 1.0<br>
+                Made with ❤️
             </div>
         </div>
     </div>
