@@ -1,403 +1,282 @@
-// Game Constants
 const CANVAS_WIDTH = 600;
 const CANVAS_HEIGHT = 800;
-const GRAVITY = 0.3;
-const DAMPING = 0.95;
-const FRICTION = 0.98;
-const BASE_SIZE = 60;
-const SIZES = {
-    1: 60,
-    2: 90,
-    3: 120
-};
-const WEIGHTS = {
-    1: 0.5,
-    2: 1.0,
-    3: 1.5
-};
+const FIELD = { x: 150, y: 700, width: 300, height: 36 };
+const HEIGHTS = { 1: 100, 2: 130, 3: 160 };
+const CELL_SIZE = 3;
+const STEP = 1000 / 60;
 
-// Game State
-let canvas, ctx;
-let gameObjects = [];
-let gameActive = true;
-let gamePaused = false;
-let score = 0;
-let mouseX = CANVAS_WIDTH / 2;
-let nextCharacterId = 1;
-let topPosition = 0;
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = CANVAS_WIDTH;
+canvas.height = CANVAS_HEIGHT;
 
-// Image loading
-const images = {};
-let imagesLoaded = false;
+const { Bodies, Body, Composite, Engine, Query, Sleeping } = Matter;
+let engine;
+let pieces;
+let characters;
+let nextId;
+let mouseX;
+let score;
+let stackCount;
+let paused;
+let gameOver;
+let waiting;
+let quietFrames;
+let message;
+let loadError = '';
+let lastTime = 0;
+let accumulator = 0;
 
-// Game object class with pixel-perfect collision
-class GameObject {
-    constructor(x, y, characterId, image) {
-        this.x = x;
-        this.y = y;
-        this.vx = 0;
-        this.vy = 0;
-        this.characterId = characterId;
-        this.size = SIZES[characterId];
-        this.weight = WEIGHTS[characterId];
-        this.image = image;
-        this.rotation = 0;
-        this.angularVelocity = 0;
-        this.settled = false;
-        this.settledTime = 0;
-        this.isHeld = false;
-        
-        // For bounds checking with rotation
-        this.width = this.size;
-        this.height = this.size;
-    }
+function loadCharacter(id) {
+    return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => {
+            try {
+                const height = HEIGHTS[id];
+                const width = height * image.naturalWidth / image.naturalHeight;
+                const mask = document.createElement('canvas');
+                mask.width = Math.ceil(width);
+                mask.height = height;
+                const maskContext = mask.getContext('2d', { willReadFrequently: true });
+                maskContext.drawImage(image, 0, 0, width, height);
+                const pixels = maskContext.getImageData(0, 0, mask.width, height).data;
+                const rectangles = [];
+                let previous = new Map();
 
-    update() {
-        if (this.isHeld) {
-            this.x = mouseX;
-            this.y = -this.size;
-            this.vx = 0;
-            this.vy = 0;
-            return;
-        }
-
-        // Apply gravity
-        this.vy += GRAVITY * this.weight;
-        
-        // Apply velocity
-        this.x += this.vx;
-        this.y += this.vy;
-        
-        // Apply damping
-        this.vx *= DAMPING;
-        this.vy *= DAMPING;
-        
-        // Angular motion
-        this.rotation += this.angularVelocity;
-        this.angularVelocity *= 0.98;
-        
-        // Friction on ground
-        if (this.y > CANVAS_HEIGHT - this.size - 10) {
-            this.vy *= 0.8;
-            this.vx *= FRICTION;
-            this.angularVelocity *= 0.95;
-        }
-
-        // Check collision with other objects
-        for (let other of gameObjects) {
-            if (other === this) continue;
-            if (this.checkPixelCollision(other)) {
-                this.handleCollision(other);
-            }
-        }
-
-        // Floor collision
-        if (this.y + this.size > CANVAS_HEIGHT) {
-            this.y = CANVAS_HEIGHT - this.size;
-            this.vy *= -0.3;
-            if (Math.abs(this.vy) < 0.5) {
-                this.vy = 0;
-                this.settled = true;
-            }
-        }
-
-        // Wall collisions
-        if (this.x < 0) {
-            this.x = 0;
-            this.vx *= -0.5;
-        }
-        if (this.x + this.size > CANVAS_WIDTH) {
-            this.x = CANVAS_WIDTH - this.size;
-            this.vx *= -0.5;
-        }
-
-        // Check if settled
-        if (this.settled) {
-            this.settledTime++;
-        }
-    }
-
-    checkPixelCollision(other) {
-        // Rough bounding box check first
-        const dx = this.x - other.x;
-        const dy = this.y - other.y;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        
-        if (distance > this.size + other.size) {
-            return false;
-        }
-
-        // For simplicity, use circular collision with size-based radius
-        // In production, pixel-perfect would check image alpha data
-        const minDistance = (this.size + other.size) / 2;
-        return distance < minDistance && dy > -this.size / 2;
-    }
-
-    handleCollision(other) {
-        // Simple physics: transfer some momentum
-        const dx = this.x - other.x;
-        const dy = this.y - other.y;
-        const distance = Math.sqrt(dx * dx + dy * dy) || 1;
-        
-        const nx = dx / distance;
-        const ny = dy / distance;
-        
-        // Push apart
-        const overlap = (this.size + other.size) / 2 - distance;
-        this.x += nx * overlap * 0.5;
-        this.y += ny * overlap * 0.5;
-        
-        // Momentum transfer
-        const relVx = this.vx - other.vx;
-        const relVy = this.vy - other.vy;
-        const relSpeed = relVx * nx + relVy * ny;
-        
-        if (relSpeed < 0) {
-            const restitution = 0.3;
-            const impulse = relSpeed * restitution;
-            
-            this.vx -= impulse * nx * 0.5;
-            this.vy -= impulse * ny * 0.5;
-            other.vx += impulse * nx * 0.5;
-            other.vy += impulse * ny * 0.5;
-            
-            // Add angular velocity
-            this.angularVelocity += (impulse * Math.random() - 0.025) * 0.05;
-            other.angularVelocity -= (impulse * Math.random() - 0.025) * 0.05;
-        }
-    }
-
-    draw(ctx) {
-        ctx.save();
-        ctx.translate(this.x + this.size / 2, this.y + this.size / 2);
-        ctx.rotate(this.rotation);
-        ctx.globalAlpha = 1;
-        
-        if (this.image && this.image.complete) {
-            ctx.drawImage(this.image, -this.size / 2, -this.size / 2, this.size, this.size);
-        } else {
-            // Fallback: draw colored rectangle
-            ctx.fillStyle = `hsl(${this.characterId * 100}, 70%, 50%)`;
-            ctx.fillRect(-this.size / 2, -this.size / 2, this.size, this.size);
-        }
-        
-        ctx.restore();
-    }
-
-    isStable() {
-        return Math.abs(this.vx) < 0.5 && Math.abs(this.vy) < 0.5 && Math.abs(this.angularVelocity) < 0.02;
-    }
-
-    checkTipping() {
-        // Check if the tower is tipping over (rotation too extreme)
-        const normalizedRotation = this.rotation % (Math.PI * 2);
-        const tiltThreshold = Math.PI / 4; // 45 degrees
-        
-        if (Math.abs(normalizedRotation) > tiltThreshold && Math.abs(normalizedRotation) < Math.PI - tiltThreshold) {
-            return true;
-        }
-        return false;
-    }
-}
-
-// Initialize
-function init() {
-    canvas = document.getElementById('gameCanvas');
-    ctx = canvas.getContext('2d');
-    canvas.width = CANVAS_WIDTH;
-    canvas.height = CANVAS_HEIGHT;
-
-    // Load images
-    loadImages();
-    
-    // Event listeners
-    canvas.addEventListener('mousemove', (e) => {
-        const rect = canvas.getBoundingClientRect();
-        mouseX = e.clientX - rect.left;
-    });
-    
-    canvas.addEventListener('click', dropCharacter);
-    canvas.addEventListener('touchstart', dropCharacter);
-    canvas.addEventListener('touchmove', (e) => {
-        const rect = canvas.getBoundingClientRect();
-        mouseX = e.touches[0].clientX - rect.left;
-    });
-
-    gameLoop();
-}
-
-function loadImages() {
-    const characters = [1, 2, 3];
-    let loadCount = 0;
-    
-    characters.forEach(id => {
-        const img = new Image();
-        img.src = `${id}.png`;
-        img.onload = () => {
-            images[id] = img;
-            loadCount++;
-            if (loadCount === 3) {
-                imagesLoaded = true;
+                // Require every pixel in a cell to be at least half opaque.
+                for (let y = 0; y + CELL_SIZE <= height; y += CELL_SIZE) {
+                    const runs = [];
+                    let start = -1;
+                    for (let x = 0; x <= width; x += CELL_SIZE) {
+                        let solid = x + CELL_SIZE <= width;
+                        for (let dy = 0; solid && dy < CELL_SIZE; dy++) {
+                            for (let dx = 0; dx < CELL_SIZE; dx++) {
+                                if (pixels[((y + dy) * mask.width + x + dx) * 4 + 3] < 128) {
+                                    solid = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (solid && start < 0) start = x;
+                        if (!solid && start >= 0) {
+                            runs.push([start, x]);
+                            start = -1;
+                        }
+                    }
+                    const current = new Map();
+                    for (const [left, right] of runs) {
+                        const key = `${left}:${right}`;
+                        const rectangle = previous.get(key);
+                        if (rectangle) {
+                            rectangle.height += CELL_SIZE;
+                            current.set(key, rectangle);
+                        } else {
+                            const next = { x: left, y, width: right - left, height: CELL_SIZE };
+                            rectangles.push(next);
+                            current.set(key, next);
+                        }
+                    }
+                    previous = current;
+                }
+                if (!rectangles.length) throw new Error(`${id}.png に不透明な領域がありません。`);
+                resolve({ image, width, height, rectangles });
+            } catch (error) {
+                reject(error);
             }
         };
-        img.onerror = () => {
-            console.warn(`Failed to load image ${id}.png`);
-            loadCount++;
-        };
+        image.onerror = () => reject(new Error(`${id}.png を読み込めませんでした。`));
+        image.src = `${id}.png`;
     });
 }
 
-function dropCharacter() {
-    if (!gameActive || gamePaused || !imagesLoaded) return;
-    
-    const characterId = (nextCharacterId % 3) + 1;
-    const obj = new GameObject(mouseX - SIZES[characterId] / 2, -SIZES[characterId], characterId, images[characterId]);
-    obj.isHeld = false;
-    obj.vy = 2;
-    gameObjects.push(obj);
-    
-    nextCharacterId++;
-    score += characterId;
+function resetGame() {
+    engine = Engine.create({ enableSleeping: true });
+    engine.positionIterations = 10;
+    const field = Bodies.rectangle(
+        FIELD.x + FIELD.width / 2, FIELD.y + FIELD.height / 2,
+        FIELD.width, FIELD.height, { isStatic: true, friction: 0.9 }
+    );
+    Composite.add(engine.world, field);
+    pieces = [];
+    nextId = 1;
+    mouseX = CANVAS_WIDTH / 2;
+    score = 0;
+    stackCount = 0;
+    paused = false;
+    gameOver = false;
+    waiting = false;
+    quietFrames = 0;
+    message = loadError;
+    accumulator = 0;
+    lastTime = 0;
+    document.querySelector('.btn-secondary').textContent = '⏸ 一時停止';
     updateUI();
 }
 
-function checkGameOver() {
-    if (!gameActive) return;
-    
-    // Check if any object is too tilted
-    for (let obj of gameObjects) {
-        const normalizedRotation = obj.rotation % (Math.PI * 2);
-        const tiltThreshold = Math.PI / 3; // 60 degrees
-        
-        // Check extreme tilt
-        if (Math.abs(normalizedRotation) > tiltThreshold || 
-            Math.abs(normalizedRotation) > Math.PI - tiltThreshold) {
-            if (obj.vy > 1 || Math.abs(obj.vx) > 2) {
-                gameActive = false;
-                updateUI();
-                showGameOver();
-                return;
-            }
+function makePiece(id, x) {
+    const character = characters[id];
+    const left = x - character.width / 2;
+    const top = 18;
+    const parts = character.rectangles.map(rect => Bodies.rectangle(
+        left + rect.x + rect.width / 2,
+        top + rect.y + rect.height / 2,
+        rect.width, rect.height,
+        { friction: 0.9, restitution: 0 }
+    ));
+    const body = Body.create({
+        parts,
+        friction: 0.9,
+        frictionStatic: 1,
+        frictionAir: 0.03,
+        restitution: 0,
+        sleepThreshold: 90
+    });
+    return {
+        id, body, character,
+        offsetX: left - body.position.x,
+        offsetY: top - body.position.y
+    };
+}
+
+function dropCharacter() {
+    if (!characters || gameOver || paused || waiting) return;
+    const piece = makePiece(nextId, mouseX);
+    if (Query.collides(piece.body, pieces.map(item => item.body)).length) {
+        message = '置く場所がありません。位置を変えてください。';
+        updateUI();
+        return;
+    }
+    message = '';
+    pieces.push(piece);
+    Composite.add(engine.world, piece.body);
+    waiting = true;
+    quietFrames = 0;
+    nextId = nextId % 3 + 1;
+    updateUI();
+}
+
+function updateGame() {
+    Engine.update(engine, STEP);
+    if (pieces.some(piece => piece.body.bounds.min.y > FIELD.y + 10)) {
+        gameOver = true;
+        waiting = false;
+        message = 'フィールドから落ちました！';
+        updateUI();
+        return;
+    }
+    if (waiting) {
+        const quiet = pieces.every(piece => piece.body.isSleeping ||
+            (piece.body.speed < 0.15 && piece.body.angularSpeed < 0.005));
+        quietFrames = quiet ? quietFrames + 1 : 0;
+        if (quietFrames >= 60) {
+            for (const piece of pieces) Sleeping.set(piece.body, true);
         }
     }
-
-    // Check if tower height exceeds canvas
-    for (let obj of gameObjects) {
-        if (obj.y < -obj.size) {
-            gameActive = false;
-            updateUI();
-            showGameOver();
-            return;
-        }
+    if (waiting && pieces.every(piece => piece.body.isSleeping)) {
+        waiting = false;
+        score += pieces[pieces.length - 1].id;
+        stackCount++;
+        updateUI();
     }
 }
 
-function gameLoop() {
-    if (!gamePaused) {
-        // Update
-        for (let obj of gameObjects) {
-            obj.update();
-        }
+function draw() {
+    ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    ctx.fillStyle = '#87ceeb';
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    ctx.fillStyle = '#49a84f';
+    ctx.fillRect(FIELD.x, FIELD.y, FIELD.width, FIELD.height);
+    ctx.fillStyle = '#32863c';
+    ctx.fillRect(FIELD.x, FIELD.y + 10, FIELD.width, FIELD.height - 10);
 
-        // Remove objects that fell off screen (too low)
-        gameObjects = gameObjects.filter(obj => obj.y < CANVAS_HEIGHT + 100);
-
-        checkGameOver();
-
-        // Calculate tower height
-        let minY = CANVAS_HEIGHT;
-        for (let obj of gameObjects) {
-            minY = Math.min(minY, obj.y);
-        }
-        topPosition = CANVAS_HEIGHT - minY;
-
-        // Draw
-        ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-        
-        // Draw grid background
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-        for (let i = 0; i < CANVAS_WIDTH; i += 50) {
-            ctx.fillRect(i, 0, 1, CANVAS_HEIGHT);
-        }
-        for (let i = 0; i < CANVAS_HEIGHT; i += 50) {
-            ctx.fillRect(0, i, CANVAS_WIDTH, 1);
-        }
-
-        // Draw next character preview at mouse position
-        if (imagesLoaded && gameActive) {
-            const nextChar = (nextCharacterId % 3) + 1;
-            const size = SIZES[nextChar];
-            ctx.save();
-            ctx.globalAlpha = 0.5;
-            ctx.translate(mouseX, -size / 2);
-            if (images[nextChar] && images[nextChar].complete) {
-                ctx.drawImage(images[nextChar], -size / 2, 0, size, size);
-            }
-            ctx.restore();
-        }
-
-        // Draw game objects
-        for (let obj of gameObjects) {
-            obj.draw(ctx);
-        }
-
-        // Draw game over message
-        if (!gameActive) {
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-            ctx.fillStyle = 'white';
-            ctx.font = 'bold 48px Arial';
-            ctx.textAlign = 'center';
-            ctx.fillText('GAME OVER', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 40);
-            ctx.font = '24px Arial';
-            ctx.fillText(`Final Score: ${score}`, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 20);
-            ctx.fillText('Click to restart', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 60);
-        }
+    if (characters && !gameOver && !waiting) {
+        const character = characters[nextId];
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(character.image, mouseX - character.width / 2, 18, character.width, character.height);
+        ctx.restore();
     }
 
+    for (const piece of pieces) {
+        ctx.save();
+        ctx.translate(piece.body.position.x, piece.body.position.y);
+        ctx.rotate(piece.body.angle);
+        ctx.drawImage(piece.character.image, piece.offsetX, piece.offsetY,
+            piece.character.width, piece.character.height);
+        ctx.restore();
+    }
+
+    if (gameOver) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.fillText('GAME OVER', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 20);
+        ctx.font = '22px sans-serif';
+        ctx.fillText(`スコア: ${score}`, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 25);
+        ctx.fillText('リスタートで再挑戦', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 65);
+    }
+}
+
+function gameLoop(time) {
+    if (!lastTime) lastTime = time;
+    const elapsed = Math.min(time - lastTime, 100);
+    lastTime = time;
+    if (!paused && !gameOver && characters) {
+        accumulator += elapsed;
+        while (accumulator >= STEP && !gameOver) {
+            updateGame();
+            accumulator -= STEP;
+        }
+    }
+    draw();
     requestAnimationFrame(gameLoop);
 }
 
 function updateUI() {
+    const height = pieces.length
+        ? Math.max(0, FIELD.y - Math.min(...pieces.map(piece => piece.body.bounds.min.y)))
+        : 0;
     document.getElementById('score').textContent = score;
-    document.getElementById('stackCount').textContent = gameObjects.length;
-    document.getElementById('height').textContent = Math.floor(topPosition) + ' px';
-    document.getElementById('status').textContent = gameActive ? 'プレイ中' : 'ゲームオーバー';
-    
-    if (!gameActive) {
-        document.getElementById('status').style.color = '#e74c3c';
-    } else {
-        document.getElementById('status').style.color = '#667eea';
-    }
-}
-
-function resetGame() {
-    gameObjects = [];
-    gameActive = true;
-    gamePaused = false;
-    score = 0;
-    nextCharacterId = 1;
-    topPosition = 0;
-    updateUI();
-    document.getElementById('status').style.color = '#667eea';
-    if (canvas) {
-        ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-    }
+    document.getElementById('stackCount').textContent = stackCount;
+    document.getElementById('height').textContent = `${Math.floor(height)} px`;
+    document.getElementById('status').textContent = !characters ? (loadError ? '読み込みエラー' : '読み込み中') : gameOver ? 'ゲームオーバー' : paused ? '一時停止中' : waiting ? '静止待ち' : '設置できます';
+    document.getElementById('message').textContent = message;
 }
 
 function togglePause() {
-    if (!gameActive) {
-        resetGame();
-    } else {
-        gamePaused = !gamePaused;
-        document.querySelector('.btn-secondary').textContent = gamePaused ? '▶ 再開' : '⏸ 一時停止';
+    if (gameOver || !characters) return;
+    paused = !paused;
+    accumulator = 0;
+    document.querySelector('.btn-secondary').textContent = paused ? '▶ 再開' : '⏸ 一時停止';
+    updateUI();
+}
+
+function setPointerPosition(event) {
+    const rect = canvas.getBoundingClientRect();
+    mouseX = Math.max(0, Math.min(CANVAS_WIDTH, (event.clientX - rect.left) * CANVAS_WIDTH / rect.width));
+    if (message && !gameOver && !loadError) {
+        message = '';
+        updateUI();
     }
 }
 
-function showGameOver() {
-    // Additional game over effects can be added here
-    console.log('Game Over! Final Score:', score);
-}
+canvas.addEventListener('pointermove', setPointerPosition);
+canvas.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    setPointerPosition(event);
+    dropCharacter();
+});
 
-// Start game when page loads
-window.addEventListener('load', init);
+resetGame();
+requestAnimationFrame(gameLoop);
+Promise.all([1, 2, 3].map(loadCharacter)).then(loaded => {
+    characters = Object.fromEntries(loaded.map((character, index) => [index + 1, character]));
+    updateUI();
+}).catch(error => {
+    console.error(error);
+    loadError = `画像を準備できません: ${error.message} ローカルサーバーから開いてください。`;
+    message = loadError;
+    updateUI();
+});
